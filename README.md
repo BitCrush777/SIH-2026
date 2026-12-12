@@ -1,293 +1,238 @@
-# e-Maanak: Sovereign Legal Metrology System
-### Smart India Hackathon (SIH 2026) — Problem Statement: SIH26036
-**Ministry of Consumer Affairs, Food & Public Distribution | Department of Consumer Affairs**
-*Category: Software | Theme: Miscellaneous*
+# e-Maanak
 
----
+**Legal metrology verification, offline field inspection, and public certificate authentication.**
 
-## 1. Executive Summary & Production Readiness
-**e-Maanak** is a sovereign, production-oriented Legal Metrology digital verification and certificate authentication platform. It digitizes the statutory verification, stamping, re-verification, field inspection, and certificate lifecycle for commercial weighing and measuring instruments across India.
+Smart India Hackathon 2026 · Problem Statement **SIH26036**<br>
+Ministry of Consumer Affairs, Food & Public Distribution · Department of Consumer Affairs
 
-### Architectural Highlights:
-- **Field Inspector Progressive Web App (PWA)**: Designed for low/zero-connectivity field environments (mandis, petrol pumps, warehouses) using an IndexedDB-backed offline inspection bench with automatic draft persistence.
-- **Idempotent Synchronization Engine**: Client-generated operation IDs (`clientOperationId`) ensure duplicate-proof, conflict-aware synchronization when network connectivity is restored.
-- **Zero-Trust Authoritative Engine**: The backend independently recalculates errors using precise decimal arithmetic, enforcing statutory Maximum Permissible Error (MPE) thresholds before digital certificate issuance.
-- **Hardware Scanner & Optical Barcode Abstraction**: Built-in camera viewport simulator with quick nameplate barcodes and manual fallback for rapid field verification and registration.
-- **Security & DDoS Hardening**: Sliding-window rate limiting (200 req/min general, 30 req/min auth), strict HTTP security headers (nosniff, SAMEORIGIN, STS, XSS protection), production error sanitization, and CORS whitelist.
-- **High-Performance Database Indexes**: Composite and single-column indexes on high-frequency query paths (Serial Numbers, Applications, Certificates, Tokens, Audit Logs).
-- **State Repository Federation Adapter**: Standardized, versioned OpenAPI (`/api/v1`) exchange contracts (`DOCA-LM-CENTRAL-NODE-01`) for national and state repository integration.
-- **Public QR Verification**: Instant consumer transparency via tamper-evident QR verification tokens.
+> Independent hackathon prototype. Not an official Government of India service.
 
----
+![React](https://img.shields.io/badge/React-19.2-61DAFB?logo=react&logoColor=black)
+![Express](https://img.shields.io/badge/Express-5.2-000000?logo=express&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-5.22-2D3748?logo=prisma&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-8.2-646CFF?logo=vite&logoColor=white)
 
-## 2. Full-Stack System Architecture
+## Overview
 
-```
-+-------------------------------------------------------------------------------+
-|                             FIELD OFFICER PWA CLIENT                           |
-|                                                                               |
-|  [Hardware Optical Scanner / Barcode Modal]                                    |
-|      │                                                                        |
-|  [Online / Offline Heartbeat Detector]                                         |
-|      │                                                                        |
-|      ▼ (When Offline)                                                         |
-|  [IndexedDB Local Store]                                                      |
-|   ├── Assigned Applications Cache                                             |
-|   ├── Statutory Calibration Rules (LM-RULE-2026.1)                            |
-|   ├── Active Draft Auto-Save (Crash & Closure Protection)                     |
-|   └── Offline Sync Queue (clientOperationId: OP-XXXXX, status: PENDING)       |
-+--------------------------------------┬----------------------------------------+
-                                       │
-                                       │ (Connectivity Restored: Auto / Manual Sync)
-                                       ▼
-+-------------------------------------------------------------------------------+
-|                       BACKEND SERVER & VERIFICATION ENGINE                    |
-|                                                                               |
-|  [Security Middlewares: Rate Limiter, Security Headers, CORS, Error Masker]   |
-|      │                                                                        |
-|  [POST /api/v1/verifications/sync]                                            |
-|      │                                                                        |
-|      ├── 1. Deduplication Guard: Checks if clientOperationId already exists   |
-|      │      └── If exists: Returns SYNCED_EXISTING (No duplicate certs)       |
-|      │                                                                        |
-|      ├── 2. Conflict Detector: Checks application status & rule version       |
-|      │      └── If conflict: Returns HTTP 409 CONFLICT without data loss      |
-|      │                                                                        |
-|      ├── 3. Authoritative Calculation: Decimal boundary evaluation vs MPE     |
-|      │                                                                        |
-|      └── 4. State Commit: Issues Certificate, QR Token & Audit Log           |
-+--------------------------------------┬----------------------------------------+
-                                       │
-                    ┌──────────────────┴──────────────────┐
-                    ▼                                     ▼
-+---------------------------------------+ +-------------------------------------+
-|         PRISMA OPTIMIZED DATABASE     | |  STATE REPOSITORY FEDERATION GATEWAY|
-|                                       | |                                     |
-|  • Instrument (serialNumber, ownerId) | |  • Central Node (NDMC Central)      |
-|  • VerificationApp (applicantId)      | |  • State Nodes (DL, MH, KA, TN)     |
-|  • Certificate (certNumber, qrToken)  | |  • Immutable FederationLog Trail    |
-|  • AuditLog (actorId, action, time)   | |  • Standardized JSON Contracts      |
-+---------------------------------------+ +-------------------------------------+
+e-Maanak digitises the verification lifecycle for commercial weighing and measuring instruments. An owner registers an instrument and submits it for inspection; a field officer records readings at rule-defined load points; the server evaluates every reading against a versioned maximum permissible error (MPE); and a passing inspection produces a printable certificate with a QR verification token.
+
+The app has three authenticated portals (`OWNER`, `OFFICER`, `ADMIN`) and an unauthenticated certificate-check page. The field bench is built for poor connectivity: assignments, rules, drafts, and pending inspections live in IndexedDB, and reconnecting triggers an idempotent sync against the API.
+
+The backend is an Express 5 + TypeScript API over PostgreSQL and Prisma. React 19 and Vite 8 provide the frontend, with a hand-written service worker and PWA manifest for offline shell caching.
+
+## Key Features
+
+- **Role-scoped portals.** Owners manage instrument inventory and applications and open their certificates; officers run the inspection bench and offline queue; admins see analytics, audit logs, calibration rules, users, and federation tools. Client route guards and API `authenticate` / `authorize` middleware both enforce the `OWNER`, `OFFICER`, and `ADMIN` roles.
+- **Rule-driven MPE evaluation.** Four seeded instrument rule types cover Class II scales, platform scales, weighbridges, and dispensing pumps. The engine calculates `MPE = mpeMultiplier × verificationInterval`, records absolute and percentage error for every load point, and returns `PASS` only when every reading stays inside the rule's MPE and percentage limits.
+- **Offline-first field bench.** The service worker caches the app shell, while IndexedDB stores assigned applications, verification rules, in-progress drafts, and the sync queue. Drafts save as readings are typed, connectivity is checked every 15 seconds, and queued inspections sync on the browser's `online` event or from a manual sync button.
+- **Idempotent synchronisation.** Every inspection carries a unique `clientOperationId`. Retries return the existing record as `SYNCED_EXISTING` instead of creating a second certificate; the server also rejects stale rule versions and applications that already have a different completed inspection.
+- **Certificate and QR lifecycle.** A passing inspection creates a `CERT-YYYY-XXXXXXXX` record with a random `qrToken`, valid for one year. The certificate is printable, the public `/verify/:token` page returns a sanitised record without authentication, public verification checks expiry on read, and revocation updates the certificate, instrument, owner notification, and audit log.
+- **Field-ready interface.** A scanner modal simulates optical nameplate scanning and also accepts manual serial numbers, comparing the scan against the application with a `MATCH` / `MISMATCH` result. The UI also includes a connectivity beacon, notifications, responsive Tailwind layouts, and a PWA manifest.
+
+## Tech Stack & Architecture
+
+| Layer | Implementation |
+| --- | --- |
+| Frontend | React 19.2.8, React Router 7.18.3, Vite 8.2.2, Tailwind CSS 3.4.17 |
+| UI utilities | lucide-react 1.43.0, qrcode.react 4.2.0, clsx, tailwind-merge |
+| Backend | Node.js 22, Express 5.2.1, TypeScript 5.9.3 |
+| Data | PostgreSQL, Prisma 5.22.0 |
+| Auth | bcryptjs 3.0.3 and jsonwebtoken 9.0.3, with optional Supabase token validation |
+| Offline | Custom service worker, IndexedDB, and a client-side sync engine |
+| Deployment | Render blueprint (`render.yaml`) and Vercel multi-service configuration (`vercel.json`) |
+
+Passwords are bcrypt-hashed. `POST /api/v1/auth/login` issues a seven-day JWT. The `authenticate` middleware tries a Supabase access token when Supabase is configured, falls back to the Express JWT, then resolves the application user and role from PostgreSQL. Route guards in React are a convenience; the API middleware is the enforcement point.
+
+```mermaid
+flowchart LR
+    subgraph Client["React PWA"]
+        UI["Role portals<br/>owner · officer · admin"]
+        Public["Public verification<br/>/verify/:token"]
+        IDB[("IndexedDB<br/>assignments · rules · drafts · queue")]
+        SW["Service worker<br/>app-shell cache"]
+    end
+    API["Express API<br/>/api/v1"]
+    Auth["JWT / Supabase<br/>token validation"]
+    Engine["Verification engine<br/>MPE + rule version"]
+    DB[("PostgreSQL<br/>Prisma")]
+    UI <--> IDB
+    SW --> UI
+    UI --> API
+    Public --> API
+    API --> Auth
+    API --> Engine
+    Engine --> DB
+    API --> DB
 ```
 
----
+### How a verification moves through the system
 
-## 3. Seed Accounts & Roles (SIH 2026 Demo Mode)
+1. An owner registers an instrument and the app creates a `SUBMITTED` verification application.
+2. An officer opens the application; the API selects the matching rule and suggests load points from the rule's fractions and the instrument's maximum capacity.
+3. Readings are posted to `/verifications/inspect` when online, or written to the IndexedDB queue and sent to `/verifications/sync` later.
+4. The server re-runs the evaluation, stores the inspection and per-point readings, and updates the application and instrument status.
+5. A pass creates the certificate and QR token; a fail marks the application and instrument as rejected.
+6. The public QR endpoint returns a sanitised certificate, flips expired records to `EXPIRED`, and exposes revocation details when applicable.
 
-| Role | Email | Password | Primary Demonstrations |
-| :--- | :--- | :--- | :--- |
-| **Instrument Owner** | `techcorp@example.com` | `owner123` | Industrial & commercial instrument inventory, barcode scan search, statutory expiry warnings, registration, certificate access. |
-| **Shop / Retail Merchant** | `shop@example.com` | `shop123` | Retail grocery/kirana commercial counter scales (Class II/III), verification certificate review, pending renewal application. |
-| **Legal Metrology Officer** | `v.sharma@emaanak.gov.in` | `officer123` | **Field PWA**: Offline bench, auto-saved drafts, hardware barcode verification, offline sync queue, certificate revocation. |
-| **Metrology Officer 2** | `p.patel@emaanak.gov.in` | `officer123` | Secondary field officer for multi-jurisdiction testing. |
-| **State Administrator** | `admin@emaanak.gov.in` | `admin123` | Real-time analytics, federation gateway node monitoring, immutable audit trail. |
+### API route groups
 
----
+Canonical prefix: `/api/v1`. The server also mounts the same routes at `/api` and `/v1` for compatibility.
 
-## 4. Hardware Scanner Abstraction
+| Route group | Responsibility |
+| --- | --- |
+| `/auth` | Login, current profile, admin user directory |
+| `/instruments` | Owner instrument registry and creation |
+| `/verifications` | Rules, applications, inspection submission, offline sync |
+| `/certificates` | Certificate list and detail, revocation, public QR verification |
+| `/analytics` | Owner, officer, and admin dashboards |
+| `/audit-logs` | Admin audit trail |
+| `/federation` | Adapter health and certificate export |
+| `/notifications` | User notifications and read state |
 
-Field officers and instrument owners can utilize the integrated **Field Optical Barcode & QR Scanner**:
-- **Camera Viewport Simulator**: Emulates mobile camera view with alignment crosshairs and optical recognition indicator.
-- **Quick Sample Barcodes**: Click-to-scan buttons for real seeded instruments (`SN-TC-99882211`, `SN-TC-77665544`, `SN-AG-44332211`, `SN-ML-11223344`).
-- **Manual Barcode Input**: Allows officers with external handheld laser scanners or manual entry to input serial codes.
-- **Real-Time Verification**: On the physical inspection bench, scanning the barcode instantly performs a comparison against the application metadata, displaying an authoritative **`MATCH ✓`** or **`MISMATCH ✗`** badge.
+## Project Structure
 
----
+```text
+SIH-2026/
+├── backend/
+│   ├── index.ts                  API bootstrap, middleware, route mounting
+│   ├── prisma/
+│   │   ├── schema.prisma         PostgreSQL schema and indexes
+│   │   └── seed.ts               Rules, users, instruments, demo data
+│   └── src/
+│       ├── routes/               Auth, instruments, verifications, certificates, ...
+│       ├── services/
+│       │   └── verificationEngine.ts
+│       ├── middleware/           JWT/RBAC and rate limiting
+│       ├── adapters/
+│       │   └── stateFederationAdapter.ts
+│       └── docs/openapi.json
+├── frontend/
+│   ├── src/
+│   │   ├── App.jsx               Portals, bench, certificate, public verification
+│   │   ├── api.js                Bearer-token API client
+│   │   └── offline/
+│   │       ├── db.js             IndexedDB stores
+│   │       └── syncEngine.js     Connectivity and queue sync
+│   ├── public/
+│   │   ├── manifest.json
+│   │   └── sw.js
+│   └── vite.config.js
+├── render.yaml                   Backend service + static frontend
+├── vercel.json                   Frontend/backend service routing
+└── package.json                  Root install/build/start scripts
+```
 
-## 5. Security & Production Hardening Checklist
+## Getting Started
 
-- [x] **Sliding-Window Rate Limiting**: Prevents brute-force attacks on authentication endpoints (30 req/min) and general API routes (200 req/min) with `X-RateLimit-*` and `Retry-After` headers.
-- [x] **Strict Security Headers**: Enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `X-XSS-Protection: 1; mode=block`, and `Strict-Transport-Security`.
-- [x] **Production Error Sanitizer**: Masks internal database structures, stack traces, and filesystem paths behind unique correlation IDs (`ERR-XXXXXX`).
-- [x] **CORS Whitelist**: Configured via `ALLOWED_ORIGINS` to allow only trusted frontend hostnames.
-- [x] **Database Indexing**: High-performance indexes on `Instrument`, `VerificationApplication`, `VerificationInspection`, `Certificate`, `Notification`, and `AuditLog` ensure sub-millisecond query execution.
-- [x] **Zero Hardcoded URLs**: Dynamically driven by environment variables (`VITE_API_URL`, `DATABASE_URL`, `PUBLIC_VERIFY_BASE_URL`).
-- [x] **Graceful Process Shutdown**: Traps `SIGTERM` and `SIGINT` signals to safely close HTTP servers and disconnect Prisma clients without transaction corruption.
+### Prerequisites
 
----
+- Node.js 22 LTS. Render pins `22.14.0`; Vite 8 requires Node `^20.19.0 || >=22.12.0`.
+- PostgreSQL, either local or a Supabase Postgres project.
+- npm.
 
-## 6. How to Run the System Locally
+### 1. Backend
 
-### Terminal 1: Backend Server
 ```bash
-cd backend
-npm install
-npx prisma generate
+git clone https://github.com/BitCrush777/SIH-2026.git
+cd SIH-2026/backend
+npm ci
+cp .env.example .env
+```
+
+On PowerShell, use `Copy-Item .env.example .env`.
+
+Set at least these values in `backend/.env`:
+
+```dotenv
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?schema=public"
+JWT_SECRET="a-long-random-value"
+```
+
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_JWT_SECRET` are optional; the Express JWT path works without Supabase. `ALLOWED_ORIGINS` and `PUBLIC_VERIFY_BASE_URL` are optional for local development.
+
+> The checked-in `backend/.env.example` still shows a SQLite URL, but `prisma/schema.prisma` is configured for PostgreSQL. Replace it with a PostgreSQL connection string before running Prisma.
+
+Create the schema and seed the demo data:
+
+```bash
 npx prisma db push
 npx ts-node prisma/seed.ts
-npx ts-node index.ts
-```
-*Backend runs at `http://localhost:5000` with APIs at `/api/v1` and Swagger UI at `/api/docs`.*
-
-### Terminal 2: Frontend PWA Application
-```bash
-cd frontend
-npm install
 npm run dev
 ```
-*Frontend runs at `http://localhost:5173`.*
 
----
+`seed.ts` clears the existing tables before inserting demo users, rules, instruments, and applications, so only run it against a development database.
 
-## 7. Production PostgreSQL / Supabase Deployment Guide
+The API listens on `http://localhost:5000`:
 
-To deploy with production PostgreSQL (e.g. Supabase, AWS RDS, GCP Cloud SQL):
+- Health: `GET /api/v1/health`
+- Interactive API reference: `GET /api/docs`
+- Raw OpenAPI JSON: `GET /api/v1/docs`
 
-1. **Configure Environment Variables**:
-   In `backend/.env`:
-   ```env
-   PORT=5000
-   NODE_ENV=production
-   DATABASE_URL="postgresql://postgres:[PASSWORD]@[HOST]:5432/[DB]?sslmode=require"
-   JWT_SECRET="sovereign-production-jwt-secret-key-replace-in-prod"
-   ALLOWED_ORIGINS="https://your-frontend-domain.com"
-   PUBLIC_VERIFY_BASE_URL="https://your-frontend-domain.com"
-   ```
-
-2. **Update Prisma Schema Provider**:
-   In `backend/prisma/schema.prisma`, update datasource:
-   ```prisma
-   datasource db {
-     provider = "postgresql"
-     url      = env("DATABASE_URL")
-   }
-   ```
-
-3. **Run Production Migrations & Seed**:
-   ```bash
-   npx prisma migrate deploy
-   npx ts-node prisma/seed.ts
-   ```
-
-4. **Build Frontend for Production**:
-   In `frontend/.env`:
-   ```env
-   VITE_API_URL="https://your-backend-domain.com/api/v1"
-   ```
-   Run build:
-   ```bash
-   cd frontend
-   npm run build
-   ```
-
----
-
-## 8. Vercel Multi-Service Deployment (Monorepo with Vercel Services)
-
-The repository is configured for automated unified deployment using **Vercel Services** via root [`vercel.json`](file:///d:/SIH%20project/vercel.json):
-
-```
-                    VERCEL MONOREPO DEPLOYMENT
-                                │
-                  ┌─────────────┴─────────────┐
-                  │                           │
-                  ▼                           ▼
-            Frontend Service             Backend Service
-          (React + Vite SPA)         (Express + TypeScript)
-                  │                           │
-                  │                           ▼
-                  │                      Prisma ORM
-                  │                           │
-                  │                           ▼
-                  │                  Supabase PostgreSQL
-                  │
-                  └─────── /api/* ────────────┘
-```
-
-### 1. Unified Routing Configuration (`vercel.json`)
-* **Frontend Service**: Root `frontend/`, Framework `vite`.
-* **Backend Service**: Root `backend/`, Framework `express`, Entrypoint `index.ts`.
-* **Clean Same-Domain API Rewrites**:
-  * `/api` and `/api/*` → routed internally to the **backend** Express service.
-  * `/*` → routed to the **frontend** React/Vite SPA (with full HTML5 history / client routing support).
-
-### 2. Environment Variables Configuration in Vercel Dashboard
-
-Configure these under **Project Settings → Environment Variables**:
-
-| Variable | Scope / Target | Description | Example / Recommended Value |
-| :--- | :--- | :--- | :--- |
-| `VITE_API_URL` | Frontend | API base path | `/api/v1` *(enables same-domain routing)* |
-| `VITE_SUPABASE_URL` | Frontend | Supabase Project URL | `https://pmvwmiyuqroeqypxadto.supabase.co` |
-| `VITE_SUPABASE_ANON_KEY` | Frontend | Supabase Public Anonymous Key | `sb_publishable_...` |
-| `DATABASE_URL` | Backend | Supabase PostgreSQL Connection Pooler | `postgresql://postgres.[REF]:[PASS]@[POOLER]:5432/postgres?sslmode=require` |
-| `JWT_SECRET` | Backend | Statutory RBAC token signature secret | `[SECURE_RANDOM_SECRET]` |
-| `SUPABASE_URL` | Backend | Supabase API URL | `https://pmvwmiyuqroeqypxadto.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | Backend | Backend-only Admin Key *(Never expose to client)* | `sb_secret_...` |
-| `ALLOWED_ORIGINS` | Backend | Permitted CORS origins | `https://your-project.vercel.app,http://localhost:5173` |
-| `NODE_ENV` | Backend | Node execution environment | `production` |
-
-> [!IMPORTANT]
-> `DATABASE_URL`, `JWT_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` are backend-only secrets and must **never** be prefixed with `VITE_` or exposed to the client bundle.
-
-### 3. Production Health & Documentation Endpoints
-* **Health Check**: `GET https://<your-deployment>.vercel.app/api/v1/health`
-* **OpenAPI 3.0 Interactive Docs**: `GET https://<your-deployment>.vercel.app/api/docs`
-* **Raw OpenAPI JSON**: `GET https://<your-deployment>.vercel.app/api/v1/docs`
-* **Public Citizen QR Verification**: `GET https://<your-deployment>.vercel.app/verify/:token` (requires zero authentication)
-
-### 4. Deploying to Vercel
-1. Connect the GitHub repository `BitCrush777/SIH-2026` in the [Vercel Dashboard](https://vercel.com/new).
-2. Vercel automatically detects the root `vercel.json` and configures the `frontend` and `backend` services.
-3. Add the Environment Variables listed above in the dashboard.
-4. Click **Deploy**. Vercel will build both services in parallel and deploy them behind a unified domain.
-
----
-
-## 8. Automated Test Suites (67+ Passing Assertions)
-
-Run the automated verification suites from the `backend/` directory:
+### 2. Frontend
 
 ```bash
-cd backend
+cd ../frontend
+npm ci
+cp .env.example .env
+npm run dev
+```
 
-# Phase 6: Production Readiness, Security Headers, Rate Limiting & Indexes (28 tests)
-npx ts-node test-phase6-production-readiness.ts
+The example environment file points the client at `http://localhost:5000/api/v1`. If `VITE_API_URL` is omitted, development falls back to that same URL. `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are only needed if you are testing the optional Supabase login path.
 
-# Phase 5: Offline PWA Sync, Idempotency & State Federation (18 tests)
-npx ts-node test-phase5-sync-federation.ts
+Vite serves the app at `http://localhost:5173`. The dev server also proxies `/api` to port 5000.
 
-# Phase 4: Verification Engine Precision, Tolerances & Role Authorization (21 tests)
+### Demo accounts
+
+`backend/prisma/seed.ts` creates these local evaluation accounts:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Owner | `techcorp@example.com` | `owner123` |
+| Shop / retail owner | `shop@example.com` | `shop123` |
+| Field officer | `v.sharma@emaanak.gov.in` | `officer123` |
+| Administrator | `admin@emaanak.gov.in` | `admin123` |
+
+These are demo credentials only. Do not reuse them in a deployed environment.
+
+### Production build
+
+```bash
+npm run build --prefix backend
+npm run build --prefix frontend
+```
+
+The backend build runs `prisma generate` and `tsc`; the frontend build writes a static bundle to `frontend/dist`. The root `npm run build` performs both workspace installs and builds. The root `npm run dev` starts only the backend, so run the Vite dev server separately during development.
+
+## Testing
+
+The repository includes standalone integration scripts rather than a CI test suite. Run them from `backend/` with the API running on port 5000 and a seeded PostgreSQL database:
+
+```bash
 npx ts-node test-suite.ts
-
-# Complete End-to-End Workflow Demonstration (10 live steps)
+npx ts-node test-security-auth-rbac.ts
+npx ts-node test-phase5-sync-federation.ts
+npx ts-node test-phase6-production-readiness.ts
+npx ts-node test-supabase-auth-rbac.ts
 npx ts-node e2e-workflow.test.ts
 ```
 
----
+The scripts cover verification maths and rule evaluation, auth/RBAC, offline sync and federation, security headers and readiness checks, and an end-to-end owner-to-certificate workflow. `npm test` in `backend/package.json` is still a placeholder and does not run these scripts.
 
-## 9. 3-Minute SIH 2026 Demonstration Script
+## Media
 
-1. **Step 1: Instrument Owner Portal (<45 seconds)**
-   - Log in as `techcorp@example.com` (`owner123`).
-   - View registered weighing instruments and statutory 30-day expiration notice.
-   - Click **Scan Barcode** next to search to simulate an optical nameplate scan.
-   - Register a new instrument and click **Scan Barcode** to populate the Serial Number automatically.
+No screenshots or demo recordings are checked into this repository. The fastest way to review the UI is to run the app locally and sign in with the seeded owner, officer, and admin accounts.
 
-2. **Step 2: Field Inspector PWA & Offline Verification (<60 seconds)**
-   - Log in as `v.sharma@emaanak.gov.in` (`officer123`).
-   - Click **Pre-Cache for Offline Field** to download assignments to IndexedDB.
-   - Toggle DevTools Network to **Offline** (notice amber **Offline (Field Mode)** beacon).
-   - Enter physical readings into the multi-point test bench.
-   - Click **Verify** next to Serial Number to test optical nameplate matching (`MATCH ✓`).
-   - Click **Queue for Offline Sync**. Notice the auto-saved draft and persistent queue.
+## Status & Limitations
 
-3. **Step 3: Instant Sync & Authoritative Certificate Issuance (<30 seconds)**
-   - Set DevTools Network back to **Online**.
-   - Click **Sync Queue**. The server validates decimal tolerances and stamps certificate `CERT-2026-XXXX`.
-   - Show idempotency: clicking sync again returns `SYNCED_EXISTING` without duplicate certificates.
+- The backend TypeScript build and the frontend Vite build both complete successfully.
+- There is no working hosted demo at the moment. At the time of writing, the Vercel URL listed on the repository returns `DEPLOYMENT_NOT_FOUND`.
+- The scanner is a UI simulation with sample codes and manual entry; it does not access a camera or external barcode hardware.
+- The federation screen is a prototype. It writes a standardised export contract and a local `FederationLog`; node statuses are static and nothing is transmitted to a government system.
+- The repository contains demo security configuration. Rotate secrets, tighten CORS, replace the in-memory rate limiter for multi-instance deployment, and review the committed defaults before exposing it publicly.
 
-4. **Step 4: Public QR Verification & Certificate Revocation (<30 seconds)**
-   - Scan or open `/verify/<qrToken>` as an unauthenticated consumer: displays sovereign green **[VALID]** badge.
-   - In Officer Dashboard, click **Revoke** with audit grounds ("Broken lead seal detected").
-   - Refresh the public QR view: instantly reflects sovereign red **[REVOKED]** status.
+## Author & License
 
-5. **Step 5: State Federation & Audit Oversight (<15 seconds)**
-   - Log in as `admin@emaanak.gov.in` (`admin123`).
-   - Open **National Federation Gateway** to view active telemetry nodes (NDMC Central, Delhi, Maharashtra).
-   - Review immutable **Audit Trail** capturing every registration, sync, calculation, and revocation.
+Built by **Sai Darshan K** ([@BitCrush777](https://github.com/BitCrush777)).
 
----
-
-## 10. Statutory & Prototype Disclaimer
-*This platform is developed exclusively as a functional prototype for Smart India Hackathon 2026 (SIH26036). Generated certificates, seals, cryptographic tokens, and federation logs are simulated demonstrations of legal metrology verification technology and do not represent statutory government documents unless deployed within official state legal metrology departmental infrastructure.*
+No license file is included in this repository. Add a license before redistributing or reusing the code.
